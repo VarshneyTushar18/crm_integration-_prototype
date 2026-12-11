@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>LiteCAD – 2D drafting prototype</title>
+<style>
+:root{--bg:#eef1f4;--sf:#fff;--ink:#14212b;--mu:#586a78;--ln:#cdd5dc;--ac:#0f6fd6;--cv:#fbfcfd;--gr:#e3e8ed;--gm:#cdd5dc;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#0f161d;--sf:#18222c;--ink:#e6edf2;--mu:#93a4b1;--ln:#2d3d49;--ac:#5aa2ff;--cv:#141b22;--gr:#1c262f;--gm:#2a3844;color-scheme:dark}}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:13px/1.4 "Segoe UI",system-ui,sans-serif;display:flex;flex-direction:column;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+header{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 10px;background:var(--sf);border-bottom:1px solid var(--ln)}
+header b{font-size:15px;margin-right:6px}
+button,select,input{font:inherit;color:var(--ink)}
+button{background:var(--sf);border:1px solid var(--ln);border-radius:5px;padding:5px 9px;min-height:32px;cursor:pointer}
+button:hover{border-color:var(--ac)}button.on{background:var(--ac);border-color:var(--ac);color:#fff}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--ac);outline-offset:1px}
+main{flex:1;display:flex;min-height:0}
+#tools{display:flex;flex-direction:column;gap:4px;padding:6px;background:var(--sf);border-right:1px solid var(--ln);overflow-y:auto}
+#tools button{text-align:left;width:92px;display:flex;justify-content:space-between}#tools kbd{color:var(--mu);font:11px monospace}#tools button.on kbd{color:#fff}
+#wrap{flex:1;position:relative;min-width:0}canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair;background:var(--cv)}
+#side{width:230px;background:var(--sf);border-left:1px solid var(--ln);padding:8px;overflow-y:auto}
+#side h4{margin:10px 0 6px;font-size:12px;color:var(--mu)}#side h4:first-child{margin-top:0}
+.ly{display:flex;align-items:center;gap:6px;padding:3px 4px;border-radius:4px;cursor:pointer}.ly.cur{background:var(--bg);outline:1px solid var(--ac)}.sw{width:14px;height:14px;border-radius:3px;border:1px solid var(--ln)}
+.ly span{flex:1}.ly button{min-height:24px;padding:0 6px;font-size:11px}
+#side input,#side select{width:100%;margin:2px 0;padding:4px 6px;background:var(--bg);border:1px solid var(--ln);border-radius:4px;min-height:30px}
+footer{background:var(--sf);border-top:1px solid var(--ln);padding:5px 10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+#cmd{flex:1;min-width:160px;background:var(--bg);border:1px solid var(--ln);border-radius:4px;padding:5px 8px;min-height:32px}
+#st{color:var(--mu);font:12px monospace}#hint{color:var(--mu)}
+@media(max-width:760px){main{flex-direction:column}#tools{flex-direction:row;overflow-x:auto;border-right:0;border-bottom:1px solid var(--ln)}#tools button{width:auto;gap:6px;flex:none}#side{width:100%;max-height:34vh;border-left:0;border-top:1px solid var(--ln)}#wrap{min-height:300px}}
+</style></head><body>
+<header><b>LiteCAD</b>
+<button id="bU" title="Ctrl+Z">Undo</button><button id="bR" title="Ctrl+Y">Redo</button>
+<button id="bZ">Zoom extents</button><button id="bG" class="on">Grid</button><button id="bS" class="on">Snap</button><button id="bO">Ortho</button>
+<span style="flex:1"></span>
+<button id="bOpen">Open .json</button><button id="bJ">Save .json</button><button id="bSvg">Export SVG</button><button id="bDxf" class="on">Export DXF</button>
+<input type="file" id="fi" accept=".json,application/json" hidden></header>
+<main><div id="tools"></div><div id="wrap"><canvas id="cv" aria-label="Drawing area"></canvas></div>
+<aside id="side"><h4>LAYERS (click to set current)</h4><div id="lys"></div>
+<h4>SELECTION</h4><div id="sel" style="color:var(--mu)">Nothing selected</div><select id="selLy" hidden></select><button id="bDel" hidden style="margin-top:4px">Delete selected</button>
+<h4>TITLE BLOCK</h4><input id="tJob" placeholder="Job ID"><input id="tCus" placeholder="Customer"><input id="tSite" placeholder="Site"><input id="tTit" placeholder="Drawing title"><input id="tRev" placeholder="Revision" value="A"><input id="tBy" placeholder="Drawn by">
+<button id="bTB" style="width:100%;margin-top:4px">Add / update title block</button></aside></main>
+<footer><input id="cmd" placeholder="Command line: type a length and Enter while drawing (e.g. 1200), W,H for rectangles, or L, REC, C, DIM, T, M, E, ZE" autocomplete="off" aria-label="Command line"><span id="hint"></span><span id="st"></span></footer>
+<script>
+const $=i=>document.getElementById(i),cv=$('cv'),cx=cv.getContext('2d');
+const TOOLS=[['select','Select','V'],['pan','Pan','P'],['line','Line','L'],['rect','Rectangle','R'],['circle','Circle','C'],['dim','Dimension','D'],['text','Text','T'],['move','Move','M'],['erase','Erase','E']];
+const HINT={select:'Click an object (Shift adds). Delete removes.',pan:'Drag to pan.',line:'Click start point, then next points. Esc or right-click to finish.',rect:'Click first corner, then opposite corner (or type W,H).',circle:'Click centre, then a point on the circle (or type radius).',dim:'Click point A, point B, then drag out and click to place the dimension.',text:'Click a position, then type the text in the command line.',move:'Select object(s), click a base point, then a destination.',erase:'Click an object to delete it.'};
+let S={ents:[],layers:[{n:'Outline',c:'ink',aci:7,v:1},{n:'Dimensions',c:'#d99a1c',aci:2,v:1},{n:'Hidden',c:'#8a929b',aci:8,v:1,dash:1},{n:'Text',c:'#2fa36b',aci:3,v:1},{n:'Title',c:'ink',aci:7,v:1}],cur:'Outline'};
+let V={s:.4,x:60,y:500},tool='line',pts=[],mouse=[0,0],osn=null,sel=new Set(),hist=[],redo=[],gridOn=1,snapOn=1,ortho=0,mvBase=null,panning=null,space=false,W=0,H=0,dpr=1;
+const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+const toS=p=>[V.x+p[0]*V.s,V.y-p[1]*V.s],toW=(x,y)=>[(x-V.x)/V.s,(V.y-y)/V.s];
+const lay=n=>S.layers.find(l=>l.n===n)||S.layers[0];
+function persist(){try{localStorage.setItem('litecad',JSON.stringify(S))}catch(e){}}
+function commit(fn){hist.push(JSON.stringify(S.ents));if(hist.length>200)hist.shift();redo=[];fn();persist();draw();info()}
+function add(e){commit(()=>{e.ly=S.cur;S.ents.push(e)})}
+const TH=()=>Math.max(1,12/V.s);
+// ---------- geometry: every entity expands to primitives (used for draw, hit-test, DXF, SVG)
+function expand(e){
+  if(e.t==='L')return[{k:'L',a:e.a,b:e.b}];
+  if(e.t==='C')return[{k:'C',c:e.c,r:e.r}];
+  if(e.t==='T')return[{k:'T',p:e.p,s:e.s,h:e.h,ang:0}];
+  if(e.t==='D'){const d=dist(e.a,e.b);if(d<1e-6)return[];const u=[(e.b[0]-e.a[0])/d,(e.b[1]-e.a[1])/d],n=[-u[1],u[0]],k=(e.o[0]-e.a[0])*n[0]+(e.o[1]-e.a[1])*n[1],
+  a2=[e.a[0]+n[0]*k,e.a[1]+n[1]*k],b2=[e.b[0]+n[0]*k,e.b[1]+n[1]*k],h=e.h||5,ov=h*.6,sg=k>=0?1:-1,t=h*.7;
+  let ang=Math.atan2(u[1],u[0]);if(ang>Math.PI/2+1e-9||ang<-Math.PI/2+1e-9){ang+=Math.PI}
+  const mid=[(a2[0]+b2[0])/2,(a2[1]+b2[1])/2],txt=(Math.round(d*10)/10).toString(),off=h*.4,tp=[mid[0]-u[0]*txt.length*h*.3*(Math.cos(ang)*u[0]+Math.sin(ang)*u[1]>0?1:-1)+n[0]*off*(Math.cos(ang)*u[0]+Math.sin(ang)*u[1]>0?1:-1)-0,mid[1]-u[1]*txt.length*h*.3*(Math.cos(ang)*u[0]+Math.sin(ang)*u[1]>0?1:-1)+n[1]*off*(Math.cos(ang)*u[0]+Math.sin(ang)*u[1]>0?1:-1)];
+  const L=(p,q)=>({k:'L',a:p,b:q});
+  return[L(e.a,[a2[0]+n[0]*ov*sg,a2[1]+n[1]*ov*sg]),L(e.b,[b2[0]+n[0]*ov*sg,b2[1]+n[1]*ov*sg]),L(a2,b2),
+   L([a2[0]-t*(u[0]-n[0])*.5,a2[1]-t*(u[1]-n[1])*.5],[a2[0]+t*(u[0]-n[0])*.5,a2[1]+t*(u[1]-n[1])*.5]),
+   L([b2[0]-t*(u[0]-n[0])*.5,b2[1]-t*(u[1]-n[1])*.5],[b2[0]+t*(u[0]-n[0])*.5,b2[1]+t*(u[1]-n[1])*.5]),
+   {k:'T',p:tp,s:txt,h:h,ang:ang}]}
+  return[]}
+function segDist(p,a,b){const dx=b[0]-a[0],dy=b[1]-a[1],l=dx*dx+dy*dy;let t=l?((p[0]-a[0])*dx+(p[1]-a[1])*dy)/l:0;t=Math.max(0,Math.min(1,t));return Math.hypot(p[0]-a[0]-t*dx,p[1]-a[1]-t*dy)}
+function hit(p,i){const tol=8/V.s;for(const q of expand(S.ents[i])){
+  if(q.k==='L'&&segDist(p,q.a,q.b)<tol)return 1;if(q.k==='C'&&Math.abs(dist(p,q.c)-q.r)<tol)return 1;
+  if(q.k==='T'&&p[0]>q.p[0]-tol&&p[0]<q.p[0]+q.s.length*q.h*.62+tol&&p[1]>q.p[1]-tol&&p[1]<q.p[1]+q.h+tol)return 1}return 0}
+function pick(p){for(let i=S.ents.length-1;i>=0;i--){if(lay(S.ents[i].ly).v&&hit(p,i))return i}return -1}
+function xf(e,dx,dy){const m=q=>[q[0]+dx,q[1]+dy];if(e.a)e.a=m(e.a);if(e.b)e.b=m(e.b);if(e.c)e.c=m(e.c);if(e.p)e.p=m(e.p);if(e.o)e.o=m(e.o)}
+// ---------- snapping
+function gridStep(){for(const s of [1,5,10,50,100,500,1000,5000,10000])if(s*V.s>=14)return s;return 50000}
+function osnap(p){let best=null,bd=12/V.s;const tryP=(q,ty)=>{const d=dist(p,q);if(d<bd){bd=d;best={p:q,ty}}};
+  S.ents.forEach(e=>{if(!lay(e.ly).v)return;if(e.t==='L'){tryP(e.a,'end');tryP(e.b,'end');tryP([(e.a[0]+e.b[0])/2,(e.a[1]+e.b[1])/2],'mid')}if(e.t==='C')tryP(e.c,'cen');if(e.t==='D'){tryP(e.a,'end');tryP(e.b,'end')}if(e.t==='T')tryP(e.p,'ins')});return best}
+function snapPt(x,y){let p=toW(x,y);osn=null;if(snapOn){const o=osnap(p);if(o){osn=o;return o.p}const g=gridStep();p=[Math.round(p[0]/g)*g,Math.round(p[1]/g)*g]}
+  if(ortho&&pts.length&&!osn){const b=pts[pts.length-1];if(Math.abs(p[0]-b[0])>Math.abs(p[1]-b[1]))p=[p[0],b[1]];else p=[b[0],p[1]]}return p}
+// ---------- drawing
+function col(l){return l.c==='ink'?getComputedStyle(document.documentElement).getPropertyValue('--ink'):l.c}
+function drawPrims(prims,l,alpha){cx.strokeStyle=cx.fillStyle=col(l);cx.globalAlpha=alpha||1;cx.setLineDash(l.dash?[8,5]:[]);
+  for(const q of prims){if(q.k==='L'){const a=toS(q.a),b=toS(q.b);cx.beginPath();cx.moveTo(a[0],a[1]);cx.lineTo(b[0],b[1]);cx.stroke()}
+   else if(q.k==='C'){const c=toS(q.c);cx.beginPath();cx.arc(c[0],c[1],q.r*V.s,0,7);cx.stroke()}
+   else{const p=toS(q.p);cx.save();cx.translate(p[0],p[1]);cx.rotate(-q.ang);cx.font=Math.max(5,q.h*V.s)+'px Consolas,monospace';cx.fillText(q.s,0,0);cx.restore()}}cx.globalAlpha=1;cx.setLineDash([])}
+function draw(){cx.setTransform(dpr,0,0,dpr,0,0);cx.clearRect(0,0,W,H);const cs=getComputedStyle(document.documentElement);
+  if(gridOn){const g=gridStep(),a=toW(0,H),b=toW(W,0);for(let k=0;k<2;k++){const st=g*(k?5:1);cx.strokeStyle=cs.getPropertyValue(k?'--gm':'--gr');cx.lineWidth=1;cx.beginPath();
+    for(let x=Math.ceil(a[0]/st)*st;x<=b[0];x+=st){const s=toS([x,0])[0];cx.moveTo(s,0);cx.lineTo(s,H)}for(let y=Math.ceil(a[1]/st)*st;y<=b[1];y+=st){const s=toS([0,y])[1];cx.moveTo(0,s);cx.lineTo(W,s)}cx.stroke()}}
+  const o=toS([0,0]);cx.strokeStyle='#c0392b';cx.beginPath();cx.moveTo(o[0],o[1]);cx.lineTo(o[0]+30,o[1]);cx.stroke();cx.strokeStyle='#27ae60';cx.beginPath();cx.moveTo(o[0],o[1]);cx.lineTo(o[0],o[1]-30);cx.stroke();
+  cx.lineWidth=1.4;S.ents.forEach((e,i)=>{const l=lay(e.ly);if(!l.v)return;if(sel.has(i)){cx.lineWidth=3;drawPrims(expand(e),{c:'#2f81f7'},.55);cx.lineWidth=1.4}drawPrims(expand(e),l)});
+  // preview
+  const ly=lay(S.cur);cx.lineWidth=1;const m=mouse;
+  if(pts.length){const a=pts[pts.length-1];
+    if(tool==='line')drawPrims([{k:'L',a,b:m}],ly,.7);
+    if(tool==='rect'){const p=pts[0];drawPrims([{k:'L',a:p,b:[m[0],p[1]]},{k:'L',a:[m[0],p[1]],b:m},{k:'L',a:m,b:[p[0],m[1]]},{k:'L',a:[p[0],m[1]],b:p}],ly,.7)}
+    if(tool==='circle')drawPrims([{k:'C',c:pts[0],r:dist(pts[0],m)}],ly,.7);
+    if(tool==='dim'){if(pts.length===1)drawPrims([{k:'L',a:pts[0],b:m}],ly,.7);else drawPrims(expand({t:'D',a:pts[0],b:pts[1],o:m,h:TH()}),lay('Dimensions'),.8)}
+    if(pts.length&&['line','rect','circle'].includes(tool)){const p=toS(pts[0]),q=toS(m);cx.fillStyle=cs.getPropertyValue('--mu');cx.font='12px monospace';cx.fillText(tool==='rect'?Math.abs(m[0]-pts[0][0]).toFixed(1)+' × '+Math.abs(m[1]-pts[0][1]).toFixed(1):dist(pts[pts.length-1],m).toFixed(1),q[0]+12,q[1]-10)}}
+  if(tool==='move'&&mvBase&&sel.size){const dx=m[0]-mvBase[0],dy=m[1]-mvBase[1];sel.forEach(i=>{const e=JSON.parse(JSON.stringify(S.ents[i]));xf(e,dx,dy);drawPrims(expand(e),lay(e.ly),.5)})}
+  if(osn){const s=toS(osn.p);cx.strokeStyle='#f1c40f';cx.lineWidth=2;cx.strokeRect(s[0]-6,s[1]-6,12,12)}}
+// ---------- tools
+function rect(a,b){commit(()=>{[[a,[b[0],a[1]]],[[b[0],a[1]],b],[b,[a[0],b[1]]],[[a[0],b[1]],a]].forEach(s=>S.ents.push({t:'L',a:s[0],b:s[1],ly:S.cur}))})}
+function click(p){
+  if(tool==='line'){if(!pts.length)pts=[p];else{add({t:'L',a:pts[pts.length-1],b:p});pts=[p]}}
+  else if(tool==='rect'){if(!pts.length)pts=[p];else{rect(pts[0],p);pts=[]}}
+  else if(tool==='circle'){if(!pts.length)pts=[p];else{const r=dist(pts[0],p);if(r>0)add({t:'C',c:pts[0],r});pts=[]}}
+  else if(tool==='dim'){pts.push(p);if(pts.length===3){if(dist(pts[0],pts[1])>0){const h=TH();add({t:'D',a:pts[0],b:pts[1],o:pts[2],h});S.ents[S.ents.length-1].ly='Dimensions'}pts=[]}}
+  else if(tool==='text'){pts=[p];$('cmd').focus()}
+  else if(tool==='select'||tool==='erase'||(tool==='move'&&!sel.size)){const i=pick(p);if(tool==='erase'){if(i>=0)commit(()=>S.ents.splice(i,1))}else{if(i<0){if(!event.shiftKey)sel.clear()}else if(event.shiftKey&&sel.has(i))sel.delete(i);else{if(!event.shiftKey)sel.clear();sel.add(i)}}}
+  else if(tool==='move'){if(!mvBase)mvBase=p;else{const dx=p[0]-mvBase[0],dy=p[1]-mvBase[1];commit(()=>sel.forEach(i=>xf(S.ents[i],dx,dy)));mvBase=null;sel.clear()}}
+  draw();info()}
+function setTool(t){tool=t;pts=[];mvBase=null;if(t!=='select'&&t!=='move')sel.clear();document.querySelectorAll('#tools button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));$('hint').textContent=HINT[t];cv.style.cursor=t==='pan'?'grab':'crosshair';draw();info()}
+TOOLS.forEach(t=>{const b=document.createElement('button');b.dataset.t=t[0];b.innerHTML=t[1]+' <kbd>'+t[2]+'</kbd>';b.onclick=()=>setTool(t[0]);$('tools').append(b)});
+function undo(){if(!hist.length)return;redo.push(JSON.stringify(S.ents));S.ents=JSON.parse(hist.pop());sel.clear();persist();draw();info()}
+function redoF(){if(!redo.length)return;hist.push(JSON.stringify(S.ents));S.ents=JSON.parse(redo.pop());sel.clear();persist();draw();info()}
+function extents(){let a=[1e9,1e9],b=[-1e9,-1e9];S.ents.forEach(e=>{if(!lay(e.ly).v)return;expand(e).forEach(q=>{const r=q.k==='C'?[[q.c[0]-q.r,q.c[1]-q.r],[q.c[0]+q.r,q.c[1]+q.r]]:q.k==='L'?[q.a,q.b]:[q.p,[q.p[0]+q.s.length*q.h*.62,q.p[1]+q.h]];r.forEach(p=>{a=[Math.min(a[0],p[0]),Math.min(a[1],p[1])];b=[Math.max(b[0],p[0]),Math.max(b[1],p[1])]})})});return a[0]>b[0]?null:[a,b]}
+function zoomExt(){const x=extents();if(!x){V={s:.4,x:60,y:H-60};draw();return}const w=Math.max(1,x[1][0]-x[0][0]),h=Math.max(1,x[1][1]-x[0][1]);V.s=Math.min((W-80)/w,(H-80)/h);V.x=(W-w*V.s)/2-x[0][0]*V.s;V.y=(H+h*V.s)/2+x[0][1]*V.s;draw()}
+// ---------- title block
+function titleBlock(){commit(()=>{S.ents=S.ents.filter(e=>e.ly!=='Title');const x=extents()||[[0,0],[1000,700]],w=x[1][0]-x[0][0],h=x[1][1]-x[0][1],u=Math.max(8,Math.max(w,h)/55),m=u*4,
+  x0=x[0][0]-m,y0=x[0][1]-m*1.2-u*0,x1=x[1][0]+m,TB=Math.max(u*16,(x1-x0)*.34),rh=u*2.6,rows=[['JOB',$('tJob').value],['CUSTOMER',$('tCus').value],['SITE',$('tSite').value],['TITLE',$('tTit').value],['REV / BY',($('tRev').value||'-')+' / '+($('tBy').value||'-')],['DATE',new Date().toISOString().slice(0,10)]],
+  y1=x[1][1]+m,ty=y0-rows.length*rh;const L=(a,b)=>S.ents.push({t:'L',a,b,ly:'Title'}),T=(p,s,hh)=>S.ents.push({t:'T',p,s:String(s),h:hh||u*.9,ly:'Title'});
+  const ymin=Math.min(y0,ty-u);[[[x0,ymin],[x1,ymin]],[[x1,ymin],[x1,y1]],[[x1,y1],[x0,y1]],[[x0,y1],[x0,ymin]]].forEach(s=>L(s[0],s[1]));
+  rows.forEach((r,i)=>{const yb=ymin+(rows.length-1-i)*rh+u*.0;L([x1-TB,yb],[x1,yb]);T([x1-TB+u*.4,yb+rh*.3],r[0]+': '+r[1])});L([x1-TB,ymin+rows.length*rh],[x1,ymin+rows.length*rh]);L([x1-TB,ymin],[x1-TB,ymin+rows.length*rh]);T([x0+u,y1-u*2],'Drawn in LiteCAD · units: mm',u*.8)});zoomExt()}
+// ---------- export
+function dxf(){const o=['0','SECTION','2','HEADER','9','$ACADVER','1','AC1009','9','$INSUNITS','70','4','0','ENDSEC','0','SECTION','2','TABLES','0','TABLE','2','LTYPE','70','1','0','LTYPE','2','CONTINUOUS','70','0','3','Solid line','72','65','73','0','40','0.0','0','ENDTAB','0','TABLE','2','LAYER','70',String(S.layers.length)];
+  S.layers.forEach(l=>o.push('0','LAYER','2',l.n,'70','0','62',String(l.aci),'6','CONTINUOUS'));o.push('0','ENDTAB','0','ENDSEC','0','SECTION','2','ENTITIES');
+  const f=n=>(Math.round(n*1e4)/1e4).toString();
+  S.ents.forEach(e=>expand(e).forEach(q=>{if(q.k==='L')o.push('0','LINE','8',e.ly,'10',f(q.a[0]),'20',f(q.a[1]),'30','0','11',f(q.b[0]),'21',f(q.b[1]),'31','0');
+   else if(q.k==='C')o.push('0','CIRCLE','8',e.ly,'10',f(q.c[0]),'20',f(q.c[1]),'30','0','40',f(q.r));
+   else o.push('0','TEXT','8',e.ly,'10',f(q.p[0]),'20',f(q.p[1]),'30','0','40',f(q.h),'1',q.s,'50',f(q.ang*180/Math.PI))}));
+  o.push('0','ENDSEC','0','EOF');return o.join('\n')}
+function svg(){const x=extents()||[[0,0],[100,100]],pad=20,w=x[1][0]-x[0][0]+2*pad,h=x[1][1]-x[0][1]+2*pad,Y=y=>f(x[1][1]+pad-y),X=v=>f(v-x[0][0]+pad),f=n=>Math.round(n*100)/100;
+  let s='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+f(w)+' '+f(h)+'" width="'+f(w)+'mm" height="'+f(h)+'mm"><rect width="100%" height="100%" fill="#fff"/><g fill="none" stroke="#000" stroke-width="'+f(Math.max(w,h)/700)+'">';
+  S.ents.forEach(e=>{const l=lay(e.ly);if(!l.v)return;const c=l.c==='ink'?'#000':l.c;expand(e).forEach(q=>{if(q.k==='L')s+='<line x1="'+X(q.a[0])+'" y1="'+Y(q.a[1])+'" x2="'+X(q.b[0])+'" y2="'+Y(q.b[1])+'" stroke="'+c+'"'+(l.dash?' stroke-dasharray="8 5"':'')+'/>';
+   else if(q.k==='C')s+='<circle cx="'+X(q.c[0])+'" cy="'+Y(q.c[1])+'" r="'+f(q.r)+'" stroke="'+c+'"/>';
+   else s+='<text x="'+X(q.p[0])+'" y="'+Y(q.p[1])+'" font-size="'+f(q.h)+'" font-family="monospace" fill="'+c+'" stroke="none" transform="rotate('+f(-q.ang*180/Math.PI)+' '+X(q.p[0])+' '+Y(q.p[1])+')">'+q.s.replace(/[&<>]/g,'')+'</text>'})});return s+'</g></svg>'}
+function save(name,data,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type}));a.download=name;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500)}
+// ---------- UI
+function info(){$('sel').textContent=sel.size?sel.size+' object(s) selected':'Nothing selected';$('selLy').hidden=$('bDel').hidden=!sel.size;
+  $('lys').textContent='';S.layers.forEach(l=>{const d=document.createElement('div');d.className='ly'+(l.n===S.cur?' cur':'');const sw=document.createElement('i');sw.className='sw';sw.style.background=l.c==='ink'?'var(--ink)':l.c;const s=document.createElement('span');s.textContent=l.n;const b=document.createElement('button');b.textContent=l.v?'Hide':'Show';b.onclick=ev=>{ev.stopPropagation();l.v=l.v?0:1;persist();draw();info()};d.onclick=()=>{S.cur=l.n;info()};d.append(sw,s,b);$('lys').append(d)});
+  const sl=$('selLy');sl.textContent='';const o0=document.createElement('option');o0.textContent='Move selection to layer…';o0.value='';sl.append(o0);S.layers.forEach(l=>{const o=document.createElement('option');o.textContent=l.n;sl.append(o)})}
+$('selLy').onchange=e=>{const v=e.target.value;if(v)commit(()=>sel.forEach(i=>S.ents[i].ly=v));e.target.value='';info()};
+$('bDel').onclick=()=>{commit(()=>{S.ents=S.ents.filter((_,i)=>!sel.has(i));sel.clear()});info()};
+$('bU').onclick=undo;$('bR').onclick=redoF;$('bZ').onclick=zoomExt;$('bTB').onclick=titleBlock;
+const tg=(id,fn)=>$(id).onclick=()=>{$(id).classList.toggle('on');fn($(id).classList.contains('on')?1:0);draw()};tg('bG',v=>gridOn=v);tg('bS',v=>snapOn=v);tg('bO',v=>ortho=v);
+$('bDxf').onclick=()=>save('drawing.dxf',dxf(),'application/dxf');$('bSvg').onclick=()=>save('drawing.svg',svg(),'image/svg+xml');$('bJ').onclick=()=>save('drawing.json',JSON.stringify(S),'application/json');
+$('bOpen').onclick=()=>$('fi').click();$('fi').onchange=e=>{const f=e.target.files[0];if(!f)return;f.text().then(t=>{try{const d=JSON.parse(t);if(!Array.isArray(d.ents)||!Array.isArray(d.layers))throw 0;commit(()=>{S=d});zoomExt();info()}catch(x){$('hint').textContent='That file is not a LiteCAD .json drawing.'}});e.target.value=''};
+const ALIAS={L:'line',LINE:'line',REC:'rect',RECT:'rect',C:'circle',CIRCLE:'circle',DIM:'dim',D:'dim',T:'text',TEXT:'text',M:'move',MOVE:'move',E:'erase',ERASE:'erase',V:'select',P:'pan'};
+$('cmd').onkeydown=ev=>{if(ev.key==='Escape'){$('cmd').blur();pts=[];draw();return}if(ev.key!=='Enter')return;const v=$('cmd').value.trim();$('cmd').value='';if(!v)return;const up=v.toUpperCase();
+  if(tool==='text'&&pts.length){const p=pts[0];pts=[];commit(()=>S.ents.push({t:'T',p,s:v,h:TH(),ly:S.cur}));return}
+  if(ALIAS[up]){setTool(ALIAS[up]);return}if(up==='ZE'){zoomExt();return}if(up==='U'){undo();return}if(up==='REDO'){redoF();return}
+  const nums=v.split(/[ ,]+/).map(parseFloat).filter(n=>!isNaN(n));if(!pts.length||!nums.length)return;const a=pts[pts.length-1];let dx=mouse[0]-a[0],dy=mouse[1]-a[1];
+  if(tool==='line'){const d=Math.hypot(dx,dy)||1;click([a[0]+dx/d*nums[0],a[1]+dy/d*nums[0]])}
+  else if(tool==='circle'){const r=nums[0];add({t:'C',c:pts[0],r});pts=[];draw()}
+  else if(tool==='rect'&&nums.length>1){click([a[0]+(dx<0?-1:1)*nums[0],a[1]+(dy<0?-1:1)*nums[1]])}};
+function resize(){dpr=window.devicePixelRatio||1;const r=cv.getBoundingClientRect();W=r.width;H=r.height;cv.width=W*dpr;cv.height=H*dpr;draw()}
+new ResizeObserver(resize).observe($('wrap'));
+cv.addEventListener('contextmenu',e=>{e.preventDefault();if(pts.length){pts=[];draw()}});
+cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);if(e.button===1||e.button===2||tool==='pan'||space){panning=[e.clientX,e.clientY];cv.style.cursor='grabbing';return}if(e.button!==0)return;const r=cv.getBoundingClientRect();window.event=e;click(snapPt(e.clientX-r.left,e.clientY-r.top))});
+cv.addEventListener('pointermove',e=>{const r=cv.getBoundingClientRect();if(panning){V.x+=e.clientX-panning[0];V.y+=e.clientY-panning[1];panning=[e.clientX,e.clientY];draw();return}mouse=snapPt(e.clientX-r.left,e.clientY-r.top);$('st').textContent='X '+mouse[0].toFixed(1)+'  Y '+mouse[1].toFixed(1)+' mm  |  '+Math.round(V.s*100)+'%'+(osn?'  |  '+osn.ty:'');draw()});
+cv.addEventListener('pointerup',()=>{panning=null;cv.style.cursor=tool==='pan'?'grab':'crosshair'});
+cv.addEventListener('wheel',e=>{e.preventDefault();const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top,w=toW(x,y),k=e.deltaY<0?1.15:1/1.15;V.s=Math.min(60,Math.max(.01,V.s*k));V.x=x-w[0]*V.s;V.y=y+w[1]*V.s;draw()},{passive:false});
+addEventListener('keydown',e=>{if(/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;const k=e.key.toUpperCase();
+  if(e.ctrlKey&&k==='Z'){e.preventDefault();undo();return}if(e.ctrlKey&&k==='Y'){e.preventDefault();redoF();return}
+  if(k===' '){space=true;e.preventDefault();return}if(e.key==='Escape'){pts=[];mvBase=null;sel.clear();draw();info();return}
+  if((e.key==='Delete'||e.key==='Backspace')&&sel.size){$('bDel').click();return}
+  if(e.key==='F8'){e.preventDefault();$('bO').click();return}if(e.key==='F9'){e.preventDefault();$('bS').click();return}if(e.key==='F7'){e.preventDefault();$('bG').click();return}
+  const t=TOOLS.find(t=>t[2]===k);if(t&&!e.ctrlKey){setTool(t[0])}else if(e.key.length===1&&/[A-Z0-9]/.test(k)&&!e.ctrlKey){$('cmd').focus()}});
+addEventListener('keyup',e=>{if(e.key===' ')space=false});
+try{const d=JSON.parse(localStorage.getItem('litecad')||'null');if(d&&d.ents&&d.layers)S=d}catch(e){}
+setTool('line');info();setTimeout(()=>{resize();if(S.ents.length)zoomExt();else{V.y=H-60;draw()}},50);
+</script></body></html>
